@@ -12,7 +12,7 @@ def test_moteur_sqlite_check_same_thread() -> None:
 
 
 def test_moteur_postgresql_options_de_pool() -> None:
-    engine = create_engine_from_url("postgresql+psycopg://repoflow:secret@localhost:5432/repoflow")
+    engine = create_engine_from_url("postgresql+psycopg://secret@localhost:5432/repoflow")
     assert engine.dialect.name == "postgresql"
     settings = get_settings()
     assert engine.pool._pre_ping is True

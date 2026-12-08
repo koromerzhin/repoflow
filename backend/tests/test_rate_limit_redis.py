@@ -52,7 +52,7 @@ async def test_redis_compte_les_requetes_par_client() -> None:
     assert await limiter.allow("client-a") is False
     assert await limiter.remaining("client-a") == 0
     assert await limiter.allow("client-b") is True
-    assert fake._ttl.get("repoflow:ratelimit:client-a") == 60
+    assert fake._ttl.get("ratelimit:client-a") == 60
 
 
 async def test_redis_panne_repli_memoire(

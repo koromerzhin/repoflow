@@ -1,6 +1,6 @@
 # RepoFlow — déploiement sur la stack lampy (réseaux externes + Traefik)
 #
-# Utilise les images construites par `task repoflow:build-all`.
+# Utilise les images construites par `task build-all`.
 # Les réseaux proxylampy/serverlampy sont créés par lampy (`task lampy:create-network`).
 
 networks:

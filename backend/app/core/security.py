@@ -175,7 +175,7 @@ class RedisRateLimiter:
     requêtes.
     """
 
-    _key_prefix = "repoflow:ratelimit:"
+    _key_prefix = "ratelimit:"
 
     def __init__(
         self,

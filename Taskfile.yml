@@ -58,45 +58,26 @@ tasks:
     - task: lint:action
     - task: lint:docker
 
-  repoflow:swarm-init:
-    desc: "Initialise le swarm Docker"
-    silent: true
-    cmds:
-    - task: docker:swarm:init
-
-  repoflow:create-network:
-    desc: "Crée les réseaux Docker nécessaires au projet (lampy)"
-    silent: true
-    cmds:
-    - task: docker:network:create
-      vars:
-        NETWORK_NAME: proxylampy
-        NETWORK_DRIVER: overlay
-    - task: docker:network:create
-      vars:
-        NETWORK_NAME: serverlampy
-        NETWORK_DRIVER: overlay
-
-  repoflow:build-backend:
+  build:backend:
     desc: "Construit l'image backend RepoFlow"
     silent: true
     cmds:
     - docker build -t repoflow/backend:latest -f backend/Dockerfile backend
 
-  repoflow:build-frontend:
+  build:frontend:
     desc: "Construit l'image frontend RepoFlow"
     silent: true
     cmds:
     - docker build -t repoflow/frontend:latest -f frontend/Dockerfile frontend
 
-  repoflow:build-all:
+  build:all:
     desc: "Construit toutes les images RepoFlow"
     silent: true
     cmds:
-    - task: repoflow:build-backend
-    - task: repoflow:build-frontend
+    - task: build:backend
+    - task: build:frontend
 
-  repoflow:getpull-image:
+  getpull-image:
     desc: "Télécharge les images Docker définies dans le docker-compose"
     silent: true
     cmds:
@@ -104,17 +85,17 @@ tasks:
       vars:
         COMPOSE_FILE: "{{.DOCKERCOMPOSEFILE}}"
 
-  repoflow:deploy:
+  deploy:
     desc: "Déploie la stack RepoFlow sur lampy"
     silent: true
     cmds:
-    - task: repoflow:build-all
+    - task: build:all
     - task: docker:stack:deploy
       vars:
         COMPOSE_FILE: "{{.DOCKERCOMPOSEFILE}}"
         STACK_NAME: "{{.STACK_NAME}}"
 
-  repoflow:waiting:
+  waiting:
     desc: "Attend que les services RepoFlow soient opérationnels"
     silent: true
     cmds:
@@ -123,7 +104,7 @@ tasks:
         CONTAINERS: "backend,frontend"
         STACK_NAME: "{{.STACK_NAME}}"
 
-  repoflow:ls:
+  ls:
     desc: "Liste les services de la stack RepoFlow"
     silent: true
     cmds:
@@ -131,7 +112,7 @@ tasks:
       vars:
         STACK_NAME: "{{.STACK_NAME}}"
 
-  repoflow:bash:
+  shell:
     desc: "Ouvre un shell dans un conteneur de la stack RepoFlow"
     internal: true
     silent: true
@@ -143,31 +124,29 @@ tasks:
         STACK_NAME: "{{.STACK_NAME}}"
         SERVICE_NAME: "{{.CONTAINER}}"
 
-  bash:backend:
+  shell:backend:
     desc: "Ouvre un shell dans le conteneur backend"
     silent: true
     cmds:
-    - task: repoflow:bash
+    - task: shell
       vars:
         CONTAINER: backend
 
-  bash:frontend:
+  shell:frontend:
     desc: "Ouvre un shell dans le conteneur frontend"
     silent: true
     cmds:
-    - task: repoflow:bash
+    - task: shell
       vars:
         CONTAINER: frontend
 
-  repoflow:exec:
+  exec:
     desc: "Déploie la stack RepoFlow complète (swarm, réseaux, build, deploy, attente, liste)"
     cmds:
     - task: env:init
     - task: env:validate
-    - task: repoflow:swarm-init
-    - task: repoflow:create-network
-    - task: repoflow:build-all
-    - task: repoflow:getpull-image
-    - task: repoflow:deploy
-    - task: repoflow:waiting
-    - task: repoflow:ls
+    - task: build:all
+    - task: getpull-image
+    - task: deploy
+    - task: waiting
+    - task: ls

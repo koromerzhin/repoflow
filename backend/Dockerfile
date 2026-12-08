@@ -25,7 +25,7 @@ COPY alembic ./alembic
 # Répertoire de données persistantes (base SQLite) + utilisateur non-root.
 RUN mkdir -p /data && \
     useradd --create-home --uid 1001 repoflow && \
-    chown -R repoflow:repoflow /data /app
+    chown -R repoflow /data /app
 ENV REPOFLOW_DATABASE_URL=sqlite+pysqlite:////data/repoflow.db
 
 USER repoflow

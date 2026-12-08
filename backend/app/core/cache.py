@@ -44,7 +44,7 @@ _MISS = object()
 _entries: dict[tuple[Any, ...], tuple[float, Any]] = {}
 _locks: dict[tuple[Any, ...], asyncio.Lock] = {}
 
-_key_prefix = "repoflow:cache:"
+_key_prefix = "cache:"
 _retry_delay_seconds = 30.0
 _unavailable_until = 0.0
 _client: Any = None

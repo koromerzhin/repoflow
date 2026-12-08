@@ -22,7 +22,7 @@ Le déploiement conteneurisé se fait désormais via la stack **lampy**
 git clone <url-du-depot> repoflow
 cd repoflow
 cp .env.example .env
-task repoflow:exec
+task exec
 ```
 
 - Interface : https://repoflow.traefik.me
@@ -198,12 +198,12 @@ configuration CORS supplémentaire n'est nécessaire.
 
 Cf. aussi « Démarrage rapide » en haut de page. Le déploiement utilise le
 fichier `docker-compose-lampy.yml` (images `repoflow/backend:latest` et
-`repoflow/frontend:latest`, construites par `task repoflow:build-all`) et les
+`repoflow/frontend:latest`, construites par `task build-all`) et les
 réseaux externes `proxylampy` / `serverlampy`.
 
 ```bash
 cp .env.example .env
-task repoflow:exec
+task exec
 ```
 
 - Frontend : https://repoflow.traefik.me
@@ -221,11 +221,11 @@ mkdir -p data && chmod 777 data
 Tâches utiles :
 
 ```bash
-task repoflow:build-all      # construire les images
-task repoflow:deploy        # déployer la stack
-task repoflow:ls            # lister les services
-task bash:backend           # shell dans le backend
-task bash:frontend          # shell dans le frontend
+task build-all      # construire les images
+task deploy        # déployer la stack
+task ls            # lister les services
+task shell:backend           # shell dans le backend
+task shell:frontend          # shell dans le frontend
 ```
 
 ## Tests et qualité
