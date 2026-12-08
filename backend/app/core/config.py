@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # 0 désactive le cache. Le cache est invalidé par ``?refresh=true``.
     cache_ttl_seconds: int = Field(default=30, ge=0)
 
+    # Intervalles de vérification (secondes) : dépôts 1x/jour, autres 1x/heure.
+    repository_sync_interval_seconds: int = Field(default=86400, ge=0)
+    data_sync_interval_seconds: int = Field(default=3600, ge=0)
+
     # Backend de cache : ``memory`` (par instance) ou ``redis`` (partagé).
     # Une panne Redis replie automatiquement sur le cache mémoire.
     cache_backend: Literal["memory", "redis"] = "memory"

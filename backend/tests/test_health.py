@@ -49,9 +49,7 @@ def test_health_expose_quota_github(client: TestClient) -> None:
 def test_quota_expose_le_bucket_le_plus_contreint(client: TestClient) -> None:
     ratelimit.reset()
     ratelimit.update(resource="core", remaining=4900, limit=5000, reset_at=1_700_000_000)
-    ratelimit.update(
-        resource="graphql", remaining=1500, limit=5000, reset_at=1_700_003_600
-    )
+    ratelimit.update(resource="graphql", remaining=1500, limit=5000, reset_at=1_700_003_600)
     app.dependency_overrides[get_provider] = lambda: _StubGithubProvider()
     try:
         payload = client.get("/api/health").json()

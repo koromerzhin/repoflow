@@ -17,7 +17,10 @@ vars:
   # Variables avec valeurs par défaut depuis .env ou valeurs de fallback.
   PROJECT_NAME: '{{.PROJECT_NAME | default "repoflow"}}'
   ENVIRONMENT: '{{.ENVIRONMENT | default "development"}}'
+  FOLDERSQL: '{{.FOLDERSQL | default "database_init"}}'
+  FILESQL: '{{.FILESQL | default "01_repoflow.sql"}}'
   STACK_NAME: '{{.STACK_NAME | default "repoflow"}}'
+  FOLDERLAMPY: '{{.FOLDERLAMPY | default "lampy"}}'
   SERVERNAME: '{{.SERVERNAME | default "repoflow.traefik.me"}}'
   DOCKERCOMPOSEFILE: '{{.DOCKERCOMPOSEFILE | default "docker-compose-lampy.yml"}}'
 
@@ -145,8 +148,28 @@ tasks:
     cmds:
     - task: env:init
     - task: env:validate
+    - task: copysql
+    - task -d "{{.FOLDERLAMPY}}" sql FILE="mariadb_init/{{.FILESQL}}"
     - task: build:all
     - task: getpull-image
     - task: deploy
     - task: waiting
     - task: ls
+
+  copysql:
+    desc: "Copy SQL dump file to labstag folder"
+    silent: true
+    cmds:
+    - task: utils:file:copy
+      vars:
+        SOURCE_FILE: ./{{.FOLDERSQL}}/{{.FILESQL}}
+        DEST_DIR: "{{.FOLDERLAMPY}}/mariadb_init/"
+        FORCE: true
+
+  remove:
+    desc: "Supprime la stack RepoFlow"
+    silent: true
+    cmds:
+    - task: docker:stack:remove
+      vars:
+        STACK_NAME: "{{.STACK_NAME}}"

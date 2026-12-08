@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import ProviderDep
+from app.api.deps import DbDep, ProviderDep
 from app.schemas.issue import IssueListResponse
 from app.services.data_service import get_issues
 
@@ -18,6 +18,7 @@ _IssueStateFilter = Literal["open", "closed", "all"]
 @router.get("/issues", response_model=IssueListResponse, tags=["issues"])
 async def issues(
     provider: ProviderDep,
+    db: DbDep,
     repository: str | None = Query(default=None, description="Filtre par dépôt (owner/name)."),
     state: _IssueStateFilter = Query(default="open", description="État des issues à afficher."),
     search: str | None = Query(
@@ -37,6 +38,7 @@ async def issues(
     query_state = None if state == "all" else state
     items = await get_issues(
         provider,
+        db,
         repository_full_name=repository,
         state=query_state,
         search=search,
