@@ -26,6 +26,8 @@ from app.db.init_db import create_all
 from app.integrations.github.factory import get_provider
 from app.worker import run_forever
 
+_STARTUP_TASKS: set[asyncio.Task[None]] = set()
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -42,6 +44,25 @@ async def lifespan(_: FastAPI):
                 await sync_service.sync_all(session, get_provider())
             finally:
                 session.close()
+        else:
+            # Synchronisation initiale en arrière-plan (ne bloque pas le démarrage).
+            async def _seed() -> None:
+                from app.db.session import get_session_factory
+                from app.services import sync_service
+
+                session = get_session_factory()()
+                try:
+                    await sync_service.sync_all(session, get_provider())
+                except Exception:
+                    get_logger(__name__).exception(
+                        "Échec de la synchronisation initiale ; chargement à la demande."
+                    )
+                finally:
+                    session.close()
+
+            task = asyncio.create_task(_seed(), name="repoflow-initial-sync")
+            _STARTUP_TASKS.add(task)
+            task.add_done_callback(_STARTUP_TASKS.discard)
 
     worker_task: asyncio.Task[None] | None = None
     if settings.worker_enabled:
