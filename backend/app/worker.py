@@ -15,6 +15,7 @@ désengagé, déclenche une fusion ``squash``.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -37,10 +38,39 @@ async def run_once() -> None:
     provider = get_provider()
     session = get_session_factory()()
     try:
-        try:
-            await sync_service.sync_all(session, provider)
-        except Exception:
-            logger.exception("Échec de la synchronisation des données ; poursuite de l'analyse.")
+        data_source = provider.name
+        from app.models.entities import PersistedIssue, PersistedPullRequest, PersistedRepository
+
+        # Vérification selon les fréquences : dépôts 1x/jour, autres 1x/heure.
+        repo_latest = sync_service.latest_synced_at(session, PersistedRepository, data_source)
+        if repo_latest is None or (
+            datetime.now(UTC)
+            - (repo_latest if repo_latest.tzinfo else repo_latest.replace(tzinfo=UTC))
+        ) > timedelta(seconds=settings.repository_sync_interval_seconds):
+            try:
+                await sync_service.sync_repositories(session, provider)
+            except Exception:
+                logger.exception("Échec de la synchronisation des dépôts.")
+
+        pr_latest = sync_service.latest_synced_at(session, PersistedPullRequest, data_source)
+        if pr_latest is None or (
+            datetime.now(UTC) - (pr_latest if pr_latest.tzinfo else pr_latest.replace(tzinfo=UTC))
+        ) > timedelta(seconds=settings.data_sync_interval_seconds):
+            try:
+                await sync_service.sync_pull_requests(session, provider)
+            except Exception:
+                logger.exception("Échec de la synchronisation des pull requests.")
+
+        issue_latest = sync_service.latest_synced_at(session, PersistedIssue, data_source)
+        if issue_latest is None or (
+            datetime.now(UTC)
+            - (issue_latest if issue_latest.tzinfo else issue_latest.replace(tzinfo=UTC))
+        ) > timedelta(seconds=settings.data_sync_interval_seconds):
+            try:
+                await sync_service.sync_issues(session, provider, state="all")
+            except Exception:
+                logger.exception("Échec de la synchronisation des issues.")
+
         summary = await run_analysis(session, provider, settings)
         logger.info(
             "Analyse : %s dépôt(s), %s PR, %s fusion(s).",

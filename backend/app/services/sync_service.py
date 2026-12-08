@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.integrations.github.provider import Provider
@@ -21,6 +21,11 @@ from app.integrations.github.types import (
 )
 from app.models.entities import PersistedIssue, PersistedPullRequest, PersistedRepository
 from app.services.merge_rules import aggregate_checks_state
+
+
+def latest_synced_at(session: Session, model: type, data_source: str) -> datetime | None:
+    """Dernier horodatage de synchronisation pour un type d'entité."""
+    return session.scalar(select(func.max(model.synced_at)).where(model.data_source == data_source))
 
 
 def _now() -> datetime:

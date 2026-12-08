@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import unicodedata
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.cache import Codec, get_or_load
+from app.core.cache import Codec
 from app.core.config import get_settings
 from app.core.errors import NotFoundError
 from app.core.i18n import DEFAULT_LOCALE
-from app.integrations.github.provider import Provider, collect
+from app.db.session import get_session_factory
+from app.integrations.github.provider import Provider
 from app.integrations.github.types import (
     CheckRecord,
     IssueRecord,
@@ -149,21 +152,84 @@ def pull_request_to_schema(
     )
 
 
+# État des synchronisations en arrière-plan (évite les doublons).
+_SYNCING: set[str] = set()
+_BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
+_LAST_ATTEMPT: dict[str, datetime] = {}
+
+
+def _is_stale(rows: list, interval_seconds: int) -> bool:
+    if not rows:
+        return True
+    latest = max((row.synced_at for row in rows), default=None)
+    if latest is None:
+        return True
+    if latest.tzinfo is None:
+        latest = latest.replace(tzinfo=UTC)
+    return datetime.now(UTC) - latest > timedelta(seconds=interval_seconds)
+
+
+async def _background_sync(kind: str, provider: Provider) -> None:
+    key = f"{provider.name}:{kind}"
+    if key in _SYNCING:
+        return
+    _SYNCING.add(key)
+    try:
+        session = get_session_factory()()
+        try:
+            if kind == "repositories":
+                await sync_service.sync_repositories(session, provider)
+            elif kind == "pull_requests":
+                await sync_service.sync_pull_requests(session, provider)
+            elif kind == "issues":
+                await sync_service.sync_issues(session, provider)
+        finally:
+            session.close()
+    except Exception:
+        from app.core.logging import get_logger
+
+        get_logger(__name__).exception("Échec de la synchronisation en arrière-plan (%s).", kind)
+    finally:
+        _SYNCING.discard(key)
+        _LAST_ATTEMPT[key] = datetime.now(UTC)
+
+
+def _schedule_background(kind: str, provider: Provider, interval_seconds: int) -> None:
+    key = f"{provider.name}:{kind}"
+    if key in _SYNCING:
+        return
+    last = _LAST_ATTEMPT.get(key)
+    if last is not None and datetime.now(UTC) - last < timedelta(seconds=interval_seconds):
+        return
+    _LAST_ATTEMPT[key] = datetime.now(UTC)
+    task = asyncio.create_task(_background_sync(kind, provider))
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
 async def get_repositories(
     provider: Provider, db: Session, *, refresh: bool = False
 ) -> list[Repository]:
     """Dépôts disponibles en base (lecture DB)."""
     if refresh:
         await sync_service.sync_repositories(db, provider)
+        _LAST_ATTEMPT[f"{provider.name}:repositories"] = datetime.now(UTC)
 
     rows = db.scalars(
         select(PersistedRepository).where(PersistedRepository.data_source == provider.name)
     ).all()
     if not rows:
         await sync_service.sync_repositories(db, provider)
+        _LAST_ATTEMPT[f"{provider.name}:repositories"] = datetime.now(UTC)
         rows = db.scalars(
             select(PersistedRepository).where(PersistedRepository.data_source == provider.name)
         ).all()
+    else:
+        settings = get_settings()
+        if _is_stale(rows, settings.repository_sync_interval_seconds):
+            _schedule_background(
+                "repositories", provider, settings.repository_sync_interval_seconds
+            )
 
     records = [_repository_row_to_record(row) for row in rows]
     return [repository_to_schema(record, is_demo=provider.is_demo) for record in records]
@@ -184,11 +250,25 @@ async def get_pull_requests(
             await sync_service.sync_pull_requests(db, provider, repository_full_name)
         else:
             await sync_service.sync_all(db, provider)
+        _LAST_ATTEMPT[f"{provider.name}:pull_requests"] = datetime.now(UTC)
 
     data_source = provider.name
     rows = db.scalars(
         select(PersistedPullRequest).where(PersistedPullRequest.data_source == data_source)
     ).all()
+    if not rows:
+        if repository_full_name:
+            await sync_service.sync_pull_requests(db, provider, repository_full_name)
+        else:
+            await sync_service.sync_all(db, provider)
+        _LAST_ATTEMPT[f"{provider.name}:pull_requests"] = datetime.now(UTC)
+        rows = db.scalars(
+            select(PersistedPullRequest).where(PersistedPullRequest.data_source == data_source)
+        ).all()
+    else:
+        settings = get_settings()
+        if _is_stale(rows, settings.data_sync_interval_seconds):
+            _schedule_background("pull_requests", provider, settings.data_sync_interval_seconds)
     result: list[PullRequest] = []
     for row in rows:
         record = _pr_row_to_record(row)
@@ -258,6 +338,9 @@ async def get_pull_request(
             params={"number": number, "repository_full_name": repository_full_name},
         )
     record = _pr_row_to_detail_record(row)
+    settings = get_settings()
+    if _is_stale([row], settings.data_sync_interval_seconds):
+        _schedule_background("pull_requests", provider, settings.data_sync_interval_seconds)
     return pull_request_detail_to_schema(record, is_demo=provider.is_demo, locale=locale)
 
 
@@ -399,9 +482,23 @@ async def get_issues(
             await sync_service.sync_issues(db, provider, repository_full_name, state="all")
         else:
             await sync_service.sync_all(db, provider)
+        _LAST_ATTEMPT[f"{provider.name}:issues"] = datetime.now(UTC)
 
     data_source = provider.name
     rows = db.scalars(select(PersistedIssue).where(PersistedIssue.data_source == data_source)).all()
+    if not rows:
+        if repository_full_name:
+            await sync_service.sync_issues(db, provider, repository_full_name, state="all")
+        else:
+            await sync_service.sync_all(db, provider)
+        _LAST_ATTEMPT[f"{provider.name}:issues"] = datetime.now(UTC)
+        rows = db.scalars(
+            select(PersistedIssue).where(PersistedIssue.data_source == data_source)
+        ).all()
+    else:
+        settings = get_settings()
+        if _is_stale(rows, settings.data_sync_interval_seconds):
+            _schedule_background("issues", provider, settings.data_sync_interval_seconds)
     result: list[Issue] = []
     for row in rows:
         record = _issue_row_to_record(row)
@@ -425,17 +522,36 @@ async def get_issues(
 
 
 async def get_combined_data(
-    provider: Provider, *, refresh: bool = False
+    provider: Provider, db: Session | None = None, *, refresh: bool = False
 ) -> tuple[list[RepositoryRecord], list[PullRequestRecord]]:
-    """Récupère dépôts et pull requests via le contrat d'intégration.
+    """Récupère dépôts et pull requests depuis la base (lecture DB)."""
+    own_session = db is None
+    session = get_session_factory()() if own_session else db
+    assert session is not None
+    try:
+        if refresh:
+            await sync_service.sync_all(session, provider)
 
-    Cette fonction existe pour que la couche API reste indépendante de la
-    mécanique d'agrégation du fournisseur. Le résultat est mis en cache TTL.
-    """
-    return await get_or_load(
-        (provider.name, "combined"),
-        get_settings().cache_ttl_seconds,
-        lambda: collect(provider),
-        refresh=refresh,
-        codec=_combined_codec(),
-    )
+        repo_rows = session.scalars(
+            select(PersistedRepository).where(PersistedRepository.data_source == provider.name)
+        ).all()
+        pr_rows = session.scalars(
+            select(PersistedPullRequest).where(PersistedPullRequest.data_source == provider.name)
+        ).all()
+        if not repo_rows or not pr_rows:
+            await sync_service.sync_all(session, provider)
+            repo_rows = session.scalars(
+                select(PersistedRepository).where(PersistedRepository.data_source == provider.name)
+            ).all()
+            pr_rows = session.scalars(
+                select(PersistedPullRequest).where(
+                    PersistedPullRequest.data_source == provider.name
+                )
+            ).all()
+
+        repositories = [_repository_row_to_record(row) for row in repo_rows]
+        pull_requests = [_pr_row_to_record(row) for row in pr_rows]
+        return repositories, pull_requests
+    finally:
+        if own_session:
+            session.close()
