@@ -96,6 +96,34 @@ class SystemSetting(TimestampMixin, Base):
     value: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class PersistedRepository(TimestampMixin, Base):
+    """Dépôt persisté (lecture DB, alimenté par la synchronisation)."""
+
+    __tablename__ = "repositories"
+    __table_args__ = (
+        UniqueConstraint(
+            "data_source",
+            "full_name",
+            name="uq_repositories_source_full_name",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data_source: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    github_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    owner: Mapped[str] = mapped_column(String(255), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    default_branch: Mapped[str] = mapped_column(String(255), default="main", nullable=False)
+    private: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    open_issues_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    open_pull_requests_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    html_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class PersistedPullRequest(TimestampMixin, Base):
     """Pull request persistée (lecture DB, alimentée par la synchronisation)."""
 

@@ -41,6 +41,7 @@ def _clean_tables() -> Iterator[None]:
         DailySnapshot,
         PersistedIssue,
         PersistedPullRequest,
+        PersistedRepository,
         RepositoryConfig,
         SystemSetting,
     )
@@ -57,6 +58,7 @@ def _clean_tables() -> Iterator[None]:
             DailySnapshot,
             PersistedPullRequest,
             PersistedIssue,
+            PersistedRepository,
         ):
             session.execute(delete(model))
         session.commit()

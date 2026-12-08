@@ -24,7 +24,7 @@ from app.integrations.github.types import (
     RepositoryRecord,
     TimelineEventRecord,
 )
-from app.models.entities import PersistedIssue, PersistedPullRequest
+from app.models.entities import PersistedIssue, PersistedPullRequest, PersistedRepository
 from app.schemas.common import ProviderInfo
 from app.schemas.issue import Issue, IssueState
 from app.schemas.pull_request import (
@@ -149,16 +149,24 @@ def pull_request_to_schema(
     )
 
 
-async def get_repositories(provider: Provider, *, refresh: bool = False) -> list[Repository]:
-    """Dépôts disponibles auprès du fournisseur (mise en cache TTL)."""
-    records: list[RepositoryRecord] = await get_or_load(
-        (provider.name, "repositories"),
-        get_settings().cache_ttl_seconds,
-        provider.list_repositories,
-        refresh=refresh,
-        codec=_model_list_codec(RepositoryRecord),
-    )
-    return [repository_to_schema(repository, is_demo=provider.is_demo) for repository in records]
+async def get_repositories(
+    provider: Provider, db: Session, *, refresh: bool = False
+) -> list[Repository]:
+    """Dépôts disponibles en base (lecture DB)."""
+    if refresh:
+        await sync_service.sync_repositories(db, provider)
+
+    rows = db.scalars(
+        select(PersistedRepository).where(PersistedRepository.data_source == provider.name)
+    ).all()
+    if not rows:
+        await sync_service.sync_repositories(db, provider)
+        rows = db.scalars(
+            select(PersistedRepository).where(PersistedRepository.data_source == provider.name)
+        ).all()
+
+    records = [_repository_row_to_record(row) for row in rows]
+    return [repository_to_schema(record, is_demo=provider.is_demo) for record in records]
 
 
 async def get_pull_requests(
@@ -335,6 +343,23 @@ def _issue_row_to_record(row: PersistedIssue) -> IssueRecord:
         assignees=list(json.loads(row.assignees_json or "[]")),
         milestone=row.milestone,
         created_at=row.created_at,
+        updated_at=row.updated_at,
+        html_url=row.html_url,
+    )
+
+
+def _repository_row_to_record(row: PersistedRepository) -> RepositoryRecord:
+    """Reconstruit un ``RepositoryRecord`` depuis une ligne DB."""
+    return RepositoryRecord(
+        id=row.github_id,
+        owner=row.owner,
+        name=row.name,
+        full_name=row.full_name,
+        default_branch=row.default_branch,
+        private=row.private,
+        archived=row.archived,
+        open_issues_count=row.open_issues_count,
+        open_pull_requests_count=row.open_pull_requests_count,
         updated_at=row.updated_at,
         html_url=row.html_url,
     )

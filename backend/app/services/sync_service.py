@@ -19,7 +19,7 @@ from app.integrations.github.types import (
     IssueRecord,
     PullRequestDetailRecord,
 )
-from app.models.entities import PersistedIssue, PersistedPullRequest
+from app.models.entities import PersistedIssue, PersistedPullRequest, PersistedRepository
 from app.services.merge_rules import aggregate_checks_state
 
 
@@ -112,6 +112,53 @@ def _upsert_issue(session: Session, data_source: str, record: IssueRecord) -> No
             setattr(existing, key, value)
 
 
+async def sync_repositories(session: Session, provider: Provider) -> None:
+    """Synchronise les dépôts accessibles (upsert + nettoyage)."""
+    repositories = await provider.list_repositories()
+    accessible = {r.full_name for r in repositories}
+
+    for record in repositories:
+        existing = session.scalar(
+            select(PersistedRepository).where(
+                PersistedRepository.data_source == provider.name,
+                PersistedRepository.full_name == record.full_name,
+            )
+        )
+        values = {
+            "github_id": record.id,
+            "owner": record.owner,
+            "name": record.name,
+            "default_branch": record.default_branch,
+            "private": record.private,
+            "archived": record.archived,
+            "open_issues_count": record.open_issues_count,
+            "open_pull_requests_count": record.open_pull_requests_count,
+            "updated_at": record.updated_at,
+            "html_url": record.html_url,
+            "synced_at": _now(),
+        }
+        if existing is None:
+            session.add(
+                PersistedRepository(
+                    data_source=provider.name,
+                    full_name=record.full_name,
+                    **values,
+                )
+            )
+        else:
+            for key, value in values.items():
+                setattr(existing, key, value)
+
+    for row in list(
+        session.scalars(
+            select(PersistedRepository).where(PersistedRepository.data_source == provider.name)
+        ).all()
+    ):
+        if row.full_name not in accessible:
+            session.delete(row)
+    session.commit()
+
+
 async def sync_pull_requests(
     session: Session, provider: Provider, repository_full_name: str | None = None
 ) -> None:
@@ -152,6 +199,7 @@ async def sync_issues(
 
 async def sync_all(session: Session, provider: Provider) -> None:
     """Synchronise PR + issues pour tous les dépôts accessibles, puis nettoie."""
+    await sync_repositories(session, provider)
     repositories = await provider.list_repositories()
     accessible = {r.full_name for r in repositories if not r.archived}
 
