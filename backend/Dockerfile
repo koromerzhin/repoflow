@@ -13,7 +13,7 @@ COPY app ./app
 # (l'extra "postgres" embarque psycopg ; SQLite reste le défaut).
 ARG REPOFLOW_INSTALL_POSTGRES=false
 RUN pip install --upgrade pip && \
-    pip install . && \
+    pip install ".[mariadb]" && \
     if [ "$REPOFLOW_INSTALL_POSTGRES" = "true" ]; then \
       pip install "psycopg[binary]>=3.1"; \
     fi

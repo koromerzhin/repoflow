@@ -14,7 +14,7 @@ services:
     image: repoflow/backend:latest
     environment:
       REPOFLOW_ENVIRONMENT: ${REPOFLOW_ENVIRONMENT:-development}
-      REPOFLOW_DATABASE_URL: ${REPOFLOW_DATABASE_URL:-sqlite+pysqlite:////data/repoflow.db}
+      REPOFLOW_DATABASE_URL: ${REPOFLOW_DATABASE_URL:-mysql+pymysql://repoflow:repoflow@mariadb:3306/repoflow_bdd}
       REPOFLOW_AUTO_CREATE_TABLES: ${REPOFLOW_AUTO_CREATE_TABLES:-true}
       REPOFLOW_GITHUB_PROVIDER: ${REPOFLOW_GITHUB_PROVIDER:-demo}
       REPOFLOW_GITHUB_TOKEN: ${REPOFLOW_GITHUB_TOKEN:-}
