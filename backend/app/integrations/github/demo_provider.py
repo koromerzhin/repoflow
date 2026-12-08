@@ -514,14 +514,16 @@ class DemoProvider:
         return self._data[0]
 
     async def list_pull_requests(
-        self, repository_full_name: str | None = None
+        self, repository_full_name: str | None = None, state: str | None = None
     ) -> list[PullRequestRecord]:
         self._ensure_built()
         assert self._data is not None
         prs = self._data[1]
-        if repository_full_name is None:
-            return prs
-        return [pr for pr in prs if pr.repository_full_name == repository_full_name]
+        if repository_full_name is not None:
+            prs = [pr for pr in prs if pr.repository_full_name == repository_full_name]
+        if state not in (None, "all"):
+            prs = [pr for pr in prs if pr.state.value == state]
+        return prs
 
     async def get_pull_request(
         self, repository_full_name: str, number: int
@@ -657,7 +659,7 @@ class DemoProvider:
             issues = [
                 issue for issue in issues if issue.repository_full_name == repository_full_name
             ]
-        if state is not None:
+        if state not in (None, "all"):
             issues = [issue for issue in issues if issue.state.value == state]
         return issues
 

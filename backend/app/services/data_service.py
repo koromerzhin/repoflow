@@ -6,28 +6,39 @@ import json
 import unicodedata
 
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.cache import Codec, get_or_load
 from app.core.config import get_settings
+from app.core.errors import NotFoundError
 from app.core.i18n import DEFAULT_LOCALE
 from app.integrations.github.provider import Provider, collect
 from app.integrations.github.types import (
+    CheckRecord,
     IssueRecord,
     PullRequestDetailRecord,
+    PullRequestFileRecord,
     PullRequestRecord,
+    PullRequestReviewRecord,
     RepositoryRecord,
+    TimelineEventRecord,
 )
+from app.models.entities import PersistedIssue, PersistedPullRequest
 from app.schemas.common import ProviderInfo
-from app.schemas.issue import Issue
+from app.schemas.issue import Issue, IssueState
 from app.schemas.pull_request import (
     Check,
     PullRequest,
     PullRequestDetail,
     PullRequestFile,
     PullRequestReview,
+    PullRequestState,
+    ReviewDecision,
     TimelineEvent,
 )
 from app.schemas.repository import Repository
+from app.services import sync_service
 from app.services.merge_rules import aggregate_checks_state, evaluate_merge_eligibility
 
 
@@ -152,33 +163,41 @@ async def get_repositories(provider: Provider, *, refresh: bool = False) -> list
 
 async def get_pull_requests(
     provider: Provider,
+    db: Session,
     repository_full_name: str | None = None,
     *,
     search: str | None = None,
     refresh: bool = False,
     locale: str = DEFAULT_LOCALE,
 ) -> list[PullRequest]:
-    """Pull requests disponibles auprès du fournisseur (mise en cache TTL)."""
-    records: list[PullRequestRecord] = await get_or_load(
-        (provider.name, "pull_requests", repository_full_name),
-        get_settings().cache_ttl_seconds,
-        lambda: provider.list_pull_requests(repository_full_name),
-        refresh=refresh,
-        codec=_model_list_codec(PullRequestRecord),
-    )
-    return [
-        pull_request_to_schema(pr, is_demo=provider.is_demo, locale=locale)
-        for pr in records
-        if matches_query(
-            pr.title,
-            pr.author,
-            pr.number,
-            pr.repository_full_name,
-            pr.source_branch,
-            pr.target_branch,
+    """Pull requests disponibles en base (lecture DB)."""
+    if refresh:
+        if repository_full_name:
+            await sync_service.sync_pull_requests(db, provider, repository_full_name)
+        else:
+            await sync_service.sync_all(db, provider)
+
+    data_source = provider.name
+    rows = db.scalars(
+        select(PersistedPullRequest).where(PersistedPullRequest.data_source == data_source)
+    ).all()
+    result: list[PullRequest] = []
+    for row in rows:
+        record = _pr_row_to_record(row)
+        if repository_full_name is not None and record.repository_full_name != repository_full_name:
+            continue
+        if not matches_query(
+            record.title,
+            record.author,
+            record.number,
+            record.repository_full_name,
+            record.source_branch,
+            record.target_branch,
             query=search,
-        )
-    ]
+        ):
+            continue
+        result.append(pull_request_to_schema(record, is_demo=provider.is_demo, locale=locale))
+    return result
 
 
 def pull_request_detail_to_schema(
@@ -197,20 +216,40 @@ def pull_request_detail_to_schema(
 
 async def get_pull_request(
     provider: Provider,
+    db: Session,
     repository_full_name: str,
     number: int,
     *,
     refresh: bool = False,
     locale: str = DEFAULT_LOCALE,
 ) -> PullRequestDetail:
-    """Fiche détaillée d'une pull request (mise en cache TTL)."""
-    record: PullRequestDetailRecord = await get_or_load(
-        (provider.name, "pull_request", repository_full_name, number),
-        get_settings().cache_ttl_seconds,
-        lambda: provider.get_pull_request(repository_full_name, number),
-        refresh=refresh,
-        codec=_model_codec(PullRequestDetailRecord),
+    """Fiche détaillée d'une pull request (lecture DB)."""
+    if refresh:
+        await sync_service.sync_pull_requests(db, provider, repository_full_name)
+
+    row = db.scalar(
+        select(PersistedPullRequest).where(
+            PersistedPullRequest.data_source == provider.name,
+            PersistedPullRequest.repository_full_name == repository_full_name,
+            PersistedPullRequest.number == number,
+        )
     )
+    if row is None:
+        await sync_service.sync_pull_requests(db, provider, repository_full_name)
+        row = db.scalar(
+            select(PersistedPullRequest).where(
+                PersistedPullRequest.data_source == provider.name,
+                PersistedPullRequest.repository_full_name == repository_full_name,
+                PersistedPullRequest.number == number,
+            )
+        )
+    if row is None:
+        raise NotFoundError(
+            "Pull request introuvable.",
+            code="pull_request_not_found",
+            params={"number": number, "repository_full_name": repository_full_name},
+        )
+    record = _pr_row_to_detail_record(row)
     return pull_request_detail_to_schema(record, is_demo=provider.is_demo, locale=locale)
 
 
@@ -235,6 +274,72 @@ def issue_to_schema(issue: IssueRecord, *, is_demo: bool) -> Issue:
     )
 
 
+def _pr_row_to_record(row: PersistedPullRequest) -> PullRequestRecord:
+    """Reconstruit un ``PullRequestRecord`` depuis une ligne DB."""
+    checks = [CheckRecord.model_validate(item) for item in json.loads(row.checks_json or "[]")]
+    return PullRequestRecord(
+        id=row.github_id,
+        number=row.number,
+        repository_full_name=row.repository_full_name,
+        title=row.title,
+        author=row.author,
+        source_branch=row.source_branch,
+        target_branch=row.target_branch,
+        state=PullRequestState(row.state),
+        is_draft=row.is_draft,
+        mergeable=row.mergeable,
+        changed_files=row.changed_files,
+        additions=row.additions,
+        deletions=row.deletions,
+        review_decision=ReviewDecision(row.review_decision),
+        checks=checks,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        html_url=row.html_url,
+    )
+
+
+def _pr_row_to_detail_record(row: PersistedPullRequest) -> PullRequestDetailRecord:
+    """Reconstruit un ``PullRequestDetailRecord`` depuis une ligne DB."""
+    base = _pr_row_to_record(row)
+    return PullRequestDetailRecord(
+        **base.model_dump(),
+        body=row.body,
+        files=[
+            PullRequestFileRecord.model_validate(item)
+            for item in json.loads(row.files_json or "[]")
+        ],
+        reviews=[
+            PullRequestReviewRecord.model_validate(item)
+            for item in json.loads(row.reviews_json or "[]")
+        ],
+        timeline=[
+            TimelineEventRecord.model_validate(item)
+            for item in json.loads(row.timeline_json or "[]")
+        ],
+    )
+
+
+def _issue_row_to_record(row: PersistedIssue) -> IssueRecord:
+    """Reconstruit un ``IssueRecord`` depuis une ligne DB."""
+    return IssueRecord(
+        id=row.github_id,
+        number=row.number,
+        repository_full_name=row.repository_full_name,
+        title=row.title,
+        author=row.author,
+        state=IssueState(row.state),
+        is_pull_request=row.is_pull_request,
+        body=row.body,
+        labels=list(json.loads(row.labels_json or "[]")),
+        assignees=list(json.loads(row.assignees_json or "[]")),
+        milestone=row.milestone,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        html_url=row.html_url,
+    )
+
+
 def matches_query(*values: object, query: str | None) -> bool:
     """Filtre texte insensible à la casse et aux accents.
 
@@ -256,34 +361,42 @@ def _normalize(value: str) -> str:
 
 async def get_issues(
     provider: Provider,
+    db: Session,
     repository_full_name: str | None = None,
     state: str | None = None,
     *,
     search: str | None = None,
     refresh: bool = False,
 ) -> list[Issue]:
-    """Issues disponibles auprès du fournisseur (mise en cache TTL)."""
-    records: list[IssueRecord] = await get_or_load(
-        (provider.name, "issues", repository_full_name, state),
-        get_settings().cache_ttl_seconds,
-        lambda: provider.list_issues(repository_full_name, state=state),
-        refresh=refresh,
-        codec=_model_list_codec(IssueRecord),
-    )
-    return [
-        issue_to_schema(issue, is_demo=provider.is_demo)
-        for issue in records
-        if matches_query(
-            issue.title,
-            issue.author,
-            issue.number,
-            issue.repository_full_name,
-            *issue.labels,
-            *issue.assignees,
-            issue.milestone,
+    """Issues disponibles en base (lecture DB)."""
+    if refresh:
+        if repository_full_name:
+            await sync_service.sync_issues(db, provider, repository_full_name, state="all")
+        else:
+            await sync_service.sync_all(db, provider)
+
+    data_source = provider.name
+    rows = db.scalars(select(PersistedIssue).where(PersistedIssue.data_source == data_source)).all()
+    result: list[Issue] = []
+    for row in rows:
+        record = _issue_row_to_record(row)
+        if repository_full_name is not None and record.repository_full_name != repository_full_name:
+            continue
+        if state not in (None, "all") and record.state.value != state:
+            continue
+        if not matches_query(
+            record.title,
+            record.author,
+            record.number,
+            record.repository_full_name,
+            *record.labels,
+            *record.assignees,
+            record.milestone,
             query=search,
-        )
-    ]
+        ):
+            continue
+        result.append(issue_to_schema(record, is_demo=provider.is_demo))
+    return result
 
 
 async def get_combined_data(

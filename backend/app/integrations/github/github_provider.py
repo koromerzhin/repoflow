@@ -98,12 +98,12 @@ class GithubProvider:
         return [record for record in (map_repository(item) for item in data) if not record.archived]
 
     async def list_pull_requests(
-        self, repository_full_name: str | None = None
+        self, repository_full_name: str | None = None, state: str | None = None
     ) -> list[PullRequestRecord]:
-        """Pull requests ouvertes, avec checks CI et décision de revue.
+        """Pull requests, avec checks CI et décision de revue.
 
-        Sans dépôt explicite, les dépôts archivés sont exclus : leurs PR
-        sont figées et n'ont pas vocation à apparaître dans les listes.
+        ``state`` filtre par état (``open``, ``closed``, ``all``/``None`` = tous).
+        Sans dépôt explicite, les dépôts archivés sont exclus.
         """
         if repository_full_name:
             full_names = [repository_full_name]
@@ -115,50 +115,50 @@ class GithubProvider:
 
         pull_requests: list[PullRequestRecord] = []
         for full_name in full_names:
-            pull_requests.extend(await self._pull_requests_for(full_name))
+            pull_requests.extend(await self._pull_requests_for(full_name, state=state))
         return pull_requests
 
-    async def _pull_requests_for(self, full_name: str) -> list[PullRequestRecord]:
+    async def _pull_requests_for(
+        self, full_name: str, *, state: str | None = None
+    ) -> list[PullRequestRecord]:
         owner, _, name = full_name.partition("/")
         if not owner or not name:
             logger.warning("Nom de dépôt ignoré car invalide : %s", full_name)
             return []
 
         if self._use_graphql:
-            return await self._pull_requests_graphql(owner, name, full_name)
+            return await self._pull_requests_graphql(owner, name, full_name, state=state)
 
-        listed = await self._client.get_paginated(f"/repos/{owner}/{name}/pulls", {"state": "open"})
+        api_state = "all" if state in (None, "all") else state
+        listed = await self._client.get_paginated(
+            f"/repos/{owner}/{name}/pulls", {"state": api_state}
+        )
 
         results: list[PullRequestRecord] = []
         for item in listed:
             number = int(item["number"])
-            # L'endpoint de liste n'expose ni mergeable ni les statistiques de
-            # diff : on récupère le détail. Le transport GraphQL (config
-            # ``use_graphql``) remplace ce chemin par une requête agrégée.
             detail = await self._client.get(f"/repos/{owner}/{name}/pulls/{number}")
             head_sha = str((detail.get("head") or {}).get("sha") or "")
             checks = await self._checks(owner, name, head_sha)
             reviews = await self._client.get_paginated(
                 f"/repos/{owner}/{name}/pulls/{number}/reviews"
             )
-            results.append(
-                map_pull_request(
-                    detail,
-                    full_name,
-                    checks,
-                    map_review_decision(reviews),
-                )
+            record = map_pull_request(
+                detail,
+                full_name,
+                checks,
+                map_review_decision(reviews),
             )
+            if state not in (None, "all") and record.state.value != state:
+                # GitHub's state filter is coarse; refine client-side.
+                continue
+            results.append(record)
         return results
 
     async def _pull_requests_graphql(
-        self, owner: str, name: str, full_name: str
+        self, owner: str, name: str, full_name: str, *, state: str | None = None
     ) -> list[PullRequestRecord]:
-        """Pull requests via une requête GraphQL agrégée (1 requête par page).
-
-        Checks CI et revues sont récupérés dans la même requête, ce qui divise
-        fortement la consommation de quota par rapport à l'API REST.
-        """
+        """Pull requests via une requête GraphQL agrégée (1 requête par page)."""
         results: list[PullRequestRecord] = []
         cursor: str | None = None
         page = 0
@@ -171,9 +171,10 @@ class GithubProvider:
             for item in items:
                 checks = map_combined_checks(item.pop("_check_runs"), item.pop("_statuses"))
                 reviews = item.pop("_reviews")
-                results.append(
-                    map_pull_request(item, full_name, checks, map_review_decision(reviews))
-                )
+                record = map_pull_request(item, full_name, checks, map_review_decision(reviews))
+                if state not in (None, "all") and record.state.value != state:
+                    continue
+                results.append(record)
             page += 1
             if not cursor:
                 break

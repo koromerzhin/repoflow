@@ -38,7 +38,7 @@ class Provider(Protocol):
     async def list_repositories(self) -> Awaitable[list[RepositoryRecord]]: ...
 
     async def list_pull_requests(
-        self, repository_full_name: str | None = None
+        self, repository_full_name: str | None = None, state: str | None = None
     ) -> Awaitable[list[PullRequestRecord]]: ...
 
     async def get_pull_request(

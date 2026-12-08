@@ -25,7 +25,7 @@ from app.db.init_db import create_all
 from app.db.session import get_session_factory
 from app.integrations.github.factory import get_provider
 from app.integrations.github.provider import Provider
-from app.services import audit_service, snapshot_service
+from app.services import audit_service, snapshot_service, sync_service
 from app.services.analysis_service import run_analysis
 
 logger = get_logger(__name__)
@@ -37,6 +37,10 @@ async def run_once() -> None:
     provider = get_provider()
     session = get_session_factory()()
     try:
+        try:
+            await sync_service.sync_all(session, provider)
+        except Exception:
+            logger.exception("Échec de la synchronisation des données ; poursuite de l'analyse.")
         summary = await run_analysis(session, provider, settings)
         logger.info(
             "Analyse : %s dépôt(s), %s PR, %s fusion(s).",

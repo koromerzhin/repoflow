@@ -16,7 +16,6 @@ query($owner: String!, $name: String!, $first: Int!, $after: String) {
     pullRequests(
         first: $first
         after: $after
-        states: [OPEN]
         orderBy: {field: UPDATED_AT, direction: DESC}
     ) {
       pageInfo { hasNextPage endCursor }

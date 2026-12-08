@@ -34,20 +34,35 @@ def _clean_tables() -> Iterator[None]:
     """Vide les tables de configuration et d'audit avant chaque test."""
     from app.db.init_db import create_all
     from app.db.session import get_session_factory
+    from app.integrations.github.factory import get_provider
     from app.models.entities import (
         AuditEvent,
         AutomationRule,
         DailySnapshot,
+        PersistedIssue,
+        PersistedPullRequest,
         RepositoryConfig,
         SystemSetting,
     )
+    from app.services.sync_service import sync_all
 
     create_all()
     session = get_session_factory()()
     try:
-        for model in (AuditEvent, AutomationRule, RepositoryConfig, SystemSetting, DailySnapshot):
+        for model in (
+            AuditEvent,
+            AutomationRule,
+            RepositoryConfig,
+            SystemSetting,
+            DailySnapshot,
+            PersistedPullRequest,
+            PersistedIssue,
+        ):
             session.execute(delete(model))
         session.commit()
+        import asyncio
+
+        asyncio.run(sync_all(session, get_provider()))
     finally:
         session.close()
     yield

@@ -33,6 +33,15 @@ async def lifespan(_: FastAPI):
     settings = get_settings()
     if settings.auto_create_tables:
         create_all()
+        if settings.github_provider == "demo":
+            from app.db.session import get_session_factory
+            from app.services import sync_service
+
+            session = get_session_factory()()
+            try:
+                await sync_service.sync_all(session, get_provider())
+            finally:
+                session.close()
 
     worker_task: asyncio.Task[None] | None = None
     if settings.worker_enabled:
